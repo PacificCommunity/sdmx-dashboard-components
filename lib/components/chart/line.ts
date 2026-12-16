@@ -1,7 +1,7 @@
 import { parseDate, periodFrequency } from '../../utils/parseDate';
 import type { ChartBuilder, AxisOption } from '../../utils/chartHelpers';
 import type { SeriesOption } from 'echarts';
-import type { SDMXObservation } from '../types';
+import type { SDMXDimension, SDMXObservation } from '../types';
 import {
   applyHoverFocus,
   applySeriesLabels,
@@ -31,6 +31,54 @@ const TIME_LABEL_FORMATS: Record<string, string> = {
   B: DAY_FORMAT,
 };
 
+// A category axis is ordered by the x dimension's code ids, compared
+// numerically: census years and coded groups such as age bands carry their
+// order in the id ('2' before '10'), while the response's order and an
+// alphabetical sort of the names ('Under 15 years' after '65 years and over')
+// are both arbitrary.
+const compareCodes = new Intl.Collator(undefined, { numeric: true }).compare;
+
+// the distinct x values of the rows (value names), in code order; a name the
+// dimension does not list is compared as its own id
+const orderCategories = (data: SDMXObservation[], xAxisConcept: string, xDimension: SDMXDimension | undefined): string[] => {
+  const idByName = new Map((xDimension?.values ?? []).map((value) => [value.name, value.id]));
+  const names = new Set<string>();
+  data.forEach((row) => {
+    const name = row[xAxisConcept];
+    if (name !== undefined && name !== null) names.add(String(name));
+  });
+  return Array.from(names).sort((a, b) => compareCodes(idByName.get(a) ?? a, idByName.get(b) ?? b));
+};
+
+// a series' points in the axis' category order, so a point's position and
+// its place along the line agree; a category the series lacks gets a null
+// value, which ECharts draws as a gap
+const categoryPoints = (serieData: SDMXObservation[], xAxisConcept: string, categories: string[]): (string | number | null)[][] => {
+  const rowsByCategory = new Map<string, SDMXObservation[]>();
+  serieData.forEach((row) => {
+    const key = String(row[xAxisConcept]);
+    const rows = rowsByCategory.get(key);
+    if (rows) rows.push(row);
+    else rowsByCategory.set(key, [row]);
+  });
+  return categories.flatMap((category) => {
+    const rows = rowsByCategory.get(category);
+    return rows ? rows.map((row) => [category, row.value]) : [[category, null]];
+  });
+};
+
+// a series' points on the time axis, at the timestamp of each period
+const timePoints = (serieData: SDMXObservation[]): (string | number | null)[][] => {
+  const points: (string | number | null)[][] = sortByDimension(serieData, 'TIME_PERIOD').map((val: SDMXObservation) => {
+    const period = val['TIME_PERIOD'];
+    return [parseDate(period == null ? '' : String(period)) ?? period, val['value']];
+  });
+  // the period sort above compares years only; order within a year by
+  // timestamp so weekly and daily lines do not zig-zag
+  return points.sort((a, b) =>
+    typeof a[0] === 'number' && typeof b[0] === 'number' ? a[0] - b[0] : 0);
+};
+
 export const buildLine: ChartBuilder = ({ config, numberLocale, datasets }) => {
   const series: SeriesOption[] = [];
   let xAxis: AxisOption = { type: 'category', data: [] };
@@ -46,6 +94,7 @@ export const buildLine: ChartBuilder = ({ config, numberLocale, datasets }) => {
 
     const serieDimensions = dimensions.find((d) => d.id === legendConcept);
     const isTimeAxis = xAxisConcept === 'TIME_PERIOD';
+    const categories = isTimeAxis ? [] : orderCategories(data, xAxisConcept, dimensions.find((d) => d.id === xAxisConcept));
 
     if (isTimeAxis) {
       // FREQ is read guardedly: some dataflows have none, and then the
@@ -63,7 +112,6 @@ export const buildLine: ChartBuilder = ({ config, numberLocale, datasets }) => {
       // that would overlap a label already shown
       xAxis = { type: 'time', axisLabel: dateFormat ? { formatter: dateFormat, hideOverlap: true } : { hideOverlap: true } };
     } else {
-      const categories = Array.from(new Set(data.map((val: SDMXObservation) => val[xAxisConcept])));
       xAxis = { type: 'category', data: categories, axisLabel: { interval: 0 } };
     }
 
@@ -71,19 +119,9 @@ export const buildLine: ChartBuilder = ({ config, numberLocale, datasets }) => {
       .forEach((serieDimension) => {
         const serieData = data.filter((val: SDMXObservation) => val[legendConcept] === serieDimension.name);
         if (serieData.length === 0) return;
-        const sortedData = sortByDimension(serieData, xAxisConcept);
-        const points: (string | number | null)[][] = sortedData.map((val: SDMXObservation) => {
-          const period = val[xAxisConcept];
-          return isTimeAxis
-            ? [parseDate(period == null ? '' : String(period)) ?? period, val['value']]
-            : [period, val['value']];
-        });
-        // the period sort above compares years only; order within a year by
-        // timestamp so weekly and daily lines do not zig-zag
-        if (isTimeAxis) {
-          points.sort((a, b) =>
-            typeof a[0] === 'number' && typeof b[0] === 'number' ? a[0] - b[0] : 0);
-        }
+        const points = isTimeAxis
+          ? timePoints(serieData)
+          : categoryPoints(serieData, xAxisConcept, categories);
         const color = paletteColor(config, legendConcept, serieDimension.id);
         series.push({
           type: 'line',

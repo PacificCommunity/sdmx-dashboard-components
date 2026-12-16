@@ -305,6 +305,8 @@ chart.
 
 Areas are coloured on `colorScheme` by `(value - min) / (max - min)` over the joined observations; an area whose value is 0 is filled, only areas without a value stay transparent. A map feature is joined to its observation by code (the feature's `geojsonKey` property against the codes of the geo dimension, ISO alpha-3 keys converted to alpha-2), then by label.
 
+The map writes its title, legend and tooltip as plain text: a `<` in the config, in a substituted dimension value, or in a label from the data is shown as typed and never interpreted as markup.
+
 The `callback` receives the OpenLayers map as an `SDMXMapInstance`, with `toImage(): Promise<string>`, a PNG data URL of the data and basemap layers once rendering completes (the HTML legend and tooltip are not drawn):
 
 ```typescript

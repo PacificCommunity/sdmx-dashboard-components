@@ -42,6 +42,7 @@ import RenderFeature from 'ol/render/Feature';
 import { buildGeoLookup, findGeoRow, isMapValue, normaliseMapValue, type GeoLookup } from '../../utils/mapData';
 import { createBasemapLayer, mapToImage } from '../../utils/basemap';
 import { getColorSchemeFunction, getColorSchemePreview, getReadableTextColor, getTextHaloColor } from '../../utils/mapColors';
+import { mapTooltipRows, writeMapLegend, writeMapTooltip } from './mapText';
 import TileGrid from 'ol/tilegrid/TileGrid';
 
 type MapDataLayer = VectorLayer<VectorSource> | VectorTileLayer
@@ -270,7 +271,9 @@ const MapComponent = ({ config, language, callback, onVisualRender, fetcher, onD
         dataLayerRef.current = initalFeaturesLayer
         mapRef.current?.addLayer(initalFeaturesLayer)
 
-        legendElement.current!.children[0]!.innerHTML = titleText
+        // text, not markup: the title carries config text with dimension
+        // values substituted in, either of which may contain a '<'
+        legendElement.current!.children[0]!.textContent = titleText
 
         setIsLoading(false)
         onVisualRenderRef.current?.({
@@ -325,9 +328,7 @@ const MapComponent = ({ config, language, callback, onVisualRender, fetcher, onD
       })
     }
     featuresLayer?.setStyle(styleFunction);
-    legendElement.current!.children[1]!.innerHTML = valueRange
-      ? `${Math.floor(valueRange.min).toLocaleString()} <img src="${getColorSchemePreview(config.colorScheme)}"/> ${Math.ceil(valueRange.max).toLocaleString()} ${indicatorName}`
-      : ''
+    writeMapLegend(legendElement.current!.children[1]!, valueRange, getColorSchemePreview(config.colorScheme), indicatorName)
 
   }, [config.colorScheme, featuresLayer, valueRange, indicatorName])
 
@@ -343,29 +344,10 @@ const MapComponent = ({ config, language, callback, onVisualRender, fetcher, onD
         features.push(feature);
       });
       if (features.length > 0) {
-        let info: string = "";
-        let tableRows: string = "";
-        features.forEach((feature: FeatureLike) => {
-          const { sdmxProps } = getSDMXPropsForFeature(feature)
-          tableRows = dimensions
-            .map((dimension) => {
-              const value = sdmxProps?.[dimension.id]
-              if (value === undefined || value === null || value === '') {
-                return ''
-              }
-              return `<tr><td>${dimension.name}</td><td>${value}</td></tr>`
-            })
-            .filter((row: string) => row !== '')
-            .join('')
-          info =
-            `<table class="${styles.mapTooltipTable}">
-              <tbody>
-                ${tableRows}
-              </tbody>
-            </table>`
-
-        })
-        if (tableRows === "") {
+        // the tooltip describes the last feature under the pointer
+        const { sdmxProps } = getSDMXPropsForFeature(features[features.length - 1])
+        const rows = mapTooltipRows(dimensions, sdmxProps)
+        if (rows.length === 0) {
           tooltipElement.current!.style.display = 'none';
           mapElement.current!.style.cursor = '';
         } else {
@@ -374,8 +356,13 @@ const MapComponent = ({ config, language, callback, onVisualRender, fetcher, onD
           tooltipElement.current!.style!.display = 'block';
           const firstFeatureData = getSDMXPropsForFeature(features[0])
           const firstFeatureValue = firstFeatureData.featureValue ?? features[0].get('value') ?? ''
-          tooltipElement.current!.children[0]!.innerHTML = `${firstFeatureValue}${unit ? ` ${unit}` : ''}`
-          tooltipElement.current!.children[1]!.innerHTML = info
+          writeMapTooltip(
+            tooltipElement.current!.children[0]!,
+            tooltipElement.current!.children[1]!,
+            `${firstFeatureValue}${unit ? ` ${unit}` : ''}`,
+            rows,
+            styles.mapTooltipTable
+          )
 
           mapElement.current!.style.cursor = 'pointer';
         }

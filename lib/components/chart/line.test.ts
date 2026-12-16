@@ -213,3 +213,92 @@ describe('line hover focus', () => {
         });
     });
 });
+
+describe('line chart category axis', () => {
+    type CategoryAxis = { type: string, data?: string[] };
+    type CategorySeries = { name: string, data: Array<[string, number | null]> };
+
+    // a line chart over a coded x dimension: the dimension lists its values in
+    // the given order, and the rows follow that order for every series
+    const categoryDataset = (
+        xValues: Array<{ id: string, name: string }>,
+        rows: Array<{ series: string, x: string, value: number }>
+    ): ParsedDataset => ({
+        datasetIndex: 0,
+        dimensions: [
+            {
+                id: 'SEX',
+                name: 'Sex',
+                keyPosition: 0,
+                values: [{ id: 'F', name: 'Female' }, { id: 'M', name: 'Male' }],
+            },
+            { id: 'X', name: 'Category', keyPosition: 1, values: xValues },
+        ],
+        data: rows.map(({ series, x, value }) => ({ SEX: series, X: x, value })),
+    });
+
+    const buildCategories = (dataset: ParsedDataset) => {
+        const option = buildChartOptionFromDatasets(
+            { ...config, xAxisConcept: 'X', legend: { concept: 'SEX' } },
+            'en',
+            [dataset]
+        ).option;
+        return {
+            axis: (option.xAxis as unknown as CategoryAxis).data,
+            series: option.series as unknown as CategorySeries[],
+        };
+    };
+
+    const forEverySeries = (xValues: Array<{ id: string, name: string }>) =>
+        ['Female', 'Male'].flatMap((series, s) =>
+            xValues.map(({ name }, i) => ({ series, x: name, value: 10 * (s + 1) + i })));
+
+    it('orders census years listed out of order, and runs each line left to right', () => {
+        // Stats NZ's CEN23_YEAR_001 arrives as 2023, 2013, 2018
+        const years = [{ id: '2023', name: '2023' }, { id: '2013', name: '2013' }, { id: '2018', name: '2018' }];
+        const { axis, series } = buildCategories(categoryDataset(years, forEverySeries(years)));
+
+        expect(axis).toEqual(['2013', '2018', '2023']);
+        series.forEach((line) => {
+            expect(line.data.map(([x]) => x)).toEqual(axis);
+        });
+        // the value of 2013 stays with 2013
+        expect(series[0].data[0]).toEqual(['2013', 11]);
+    });
+
+    it('orders coded groups by code, not by name', () => {
+        const ages = [
+            { id: '1', name: 'Under 15 years' },
+            { id: '2', name: '15-29 years' },
+            { id: '3', name: '30-64 years' },
+            { id: '4', name: '65 years and over' },
+        ];
+        const { axis, series } = buildCategories(categoryDataset(ages, forEverySeries([...ages].reverse())));
+
+        expect(axis).toEqual(['Under 15 years', '15-29 years', '30-64 years', '65 years and over']);
+        expect(series[0].data.map(([x]) => x)).toEqual(axis);
+    });
+
+    it('compares codes numerically', () => {
+        const codes = [{ id: '10', name: 'Ten' }, { id: '2', name: 'Two' }];
+        const { axis } = buildCategories(categoryDataset(codes, forEverySeries(codes)));
+
+        expect(axis).toEqual(['Two', 'Ten']);
+    });
+
+    it('leaves a gap where a series lacks a category', () => {
+        const years = [{ id: '2013', name: '2013' }, { id: '2018', name: '2018' }, { id: '2023', name: '2023' }];
+        const rows = [
+            { series: 'Female', x: '2023', value: 3 },
+            { series: 'Female', x: '2013', value: 1 },
+            { series: 'Male', x: '2018', value: 5 },
+            { series: 'Male', x: '2013', value: 4 },
+            { series: 'Male', x: '2023', value: 6 },
+        ];
+        const { axis, series } = buildCategories(categoryDataset(years, rows));
+
+        expect(axis).toEqual(['2013', '2018', '2023']);
+        expect(series[0].data).toEqual([['2013', 1], ['2018', null], ['2023', 3]]);
+        expect(series[1].data).toEqual([['2013', 4], ['2018', 5], ['2023', 6]]);
+    });
+});
